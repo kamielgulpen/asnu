@@ -1,0 +1,16 @@
+[flake8]
+max-line-length = 120
+extend-ignore =
+    E127,
+    E128,
+    W503,
+    W504
+per-file-ignores =
+    # The numba kernel uses semicolons to keep the tight inner loops compact.
+    src/asnu/core/refine.py: E702
+exclude =
+    .git,
+    __pycache__,
+    build,
+    dist,
+    .venv
