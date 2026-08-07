@@ -16,7 +16,7 @@ from itertools import product
 import numpy as np
 from tqdm import tqdm
 
-from asnu.core.refine import refine_loss, LOSS_LOG2, LOSS_L1
+from asnu.core.refine import refine_loss, LOSS_L1
 from asnu.core.rng import derive_seed, np_rng, py_rng, set_seed
 
 DEFAULT_COMMUNITY_FRACTION = 0.01
