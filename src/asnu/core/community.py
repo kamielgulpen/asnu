@@ -9,24 +9,38 @@ fill_unfulfilled_group_pairs : Complete group pairs that didn't reach target edg
 populate_communities : Assign nodes to communities
 load_communities : Load community assignments from JSON file
 """
+
 import json
 from itertools import product
 
 import numpy as np
 from tqdm import tqdm
 
-from asnu.core.refine_fast import refine_loss, error_profile, LOSS_L1, LOSS_LOG2
-from asnu.core.rng import derive_seed, np_rng, py_rng, set_seed
+from asnu.core.refine_fast import refine_loss, LOSS_L1
+from asnu.core.rng import np_rng, py_rng, set_seed
 
 DEFAULT_COMMUNITY_FRACTION = 0.01
 
 
-def create_communities(pops_path, links_path, scale, fraction_of_communities=None,
-                       output_path='communities.json',
-                       pop_column='n', src_suffix='_src', dst_suffix='_dst',
-                       link_column='n', verbose=True,
-                       refine_swaps=300_000, loss_goal=0, size_counts=None, size_weight=None, count_weight=None, seed=None,
-                       base_path='graph_data'):
+def create_communities(
+    pops_path,
+    links_path,
+    scale,
+    fraction_of_communities=None,
+    output_path="communities.json",
+    pop_column="n",
+    src_suffix="_src",
+    dst_suffix="_dst",
+    link_column="n",
+    verbose=True,
+    refine_swaps=300_000,
+    loss_goal=0,
+    size_counts=None,
+    size_weight=None,
+    count_weight=None,
+    seed=None,
+    base_path="graph_data",
+):
     """Derive a community partition from population and interaction data.
 
     Nodes are initialised from `pops_path`, the per-group-pair edge budget is
@@ -80,38 +94,50 @@ def create_communities(pops_path, links_path, scale, fraction_of_communities=Non
         fraction_of_communities = DEFAULT_COMMUNITY_FRACTION
     if not 0 < fraction_of_communities <= 1:
         raise ValueError(
-            "fraction_of_communities must be in (0, 1]; "
-            f"got {fraction_of_communities!r}")
+            "fraction_of_communities must be in (0, 1]; " f"got {fraction_of_communities!r}"
+        )
 
     G = NetworkXGraph(base_path)
     init_nodes(G, pops_path, scale, pop_column=pop_column)
-    _compute_maximum_num_links(G, links_path, scale, src_suffix=src_suffix,
-                               dst_suffix=dst_suffix, link_column=link_column,
-                               verbose=verbose)
+    _compute_maximum_num_links(
+        G,
+        links_path,
+        scale,
+        src_suffix=src_suffix,
+        dst_suffix=dst_suffix,
+        link_column=link_column,
+        verbose=verbose,
+    )
 
-    number_of_communities = max(
-        1, int(fraction_of_communities * G.graph.number_of_nodes()))
+    number_of_communities = max(1, int(fraction_of_communities * G.graph.number_of_nodes()))
 
-    loss = populate_communities(G, number_of_communities, refine_swaps,
-                                loss_goal=loss_goal, size_counts=size_counts, size_weight=size_weight, count_weight=count_weight, seed=seed, verbose=verbose)
+    loss = populate_communities(
+        G,
+        number_of_communities,
+        refine_swaps,
+        loss_goal=loss_goal,
+        size_counts=size_counts,
+        size_weight=size_weight,
+        count_weight=count_weight,
+        seed=seed,
+        verbose=verbose,
+    )
 
     # ── Serialize to JSON ─────────────────────────────────────────────────
     data = {
-        'number_of_communities': int(G.number_of_communities),
-        'nodes_to_communities': {
-            str(k): int(v) for k, v in G.nodes_to_communities.items()
-        },
-        'communities_to_nodes': {
+        "number_of_communities": int(G.number_of_communities),
+        "nodes_to_communities": {str(k): int(v) for k, v in G.nodes_to_communities.items()},
+        "communities_to_nodes": {
             str(k): [int(n) for n in v] for k, v in G.communities_to_nodes.items()
         },
-        'communities_to_groups': {
+        "communities_to_groups": {
             str(k): [int(g) for g in v] for k, v in G.communities_to_groups.items()
-        }
+        },
     }
-    if hasattr(G, 'node_coordinates') and G.node_coordinates:
-        data['node_coordinates'] = {str(k): float(v) for k, v in G.node_coordinates.items()}
+    if hasattr(G, "node_coordinates") and G.node_coordinates:
+        data["node_coordinates"] = {str(k): float(v) for k, v in G.node_coordinates.items()}
 
-    with open(output_path, 'w', encoding='utf-8') as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         json.dump(data, f)
 
     if verbose:
@@ -135,13 +161,14 @@ def build_group_pair_to_communities_lookup(G, verbose=False):
         return _SingleCommLookup(list)
 
     from collections import defaultdict as _dd
+
     group_to_comms = _dd(list)
     for community_id in range(G.number_of_communities):
         for g in G.communities_to_groups.get(community_id, []):
             group_to_comms[g].append(community_id)
 
     group_pair_to_communities = {}
-    for (src_id, dst_id) in G.maximum_num_links:
+    for src_id, dst_id in G.maximum_num_links:
         sc = group_to_comms.get(src_id)
         dc = group_to_comms.get(dst_id)
         if not sc or not dc:
@@ -151,12 +178,16 @@ def build_group_pair_to_communities_lookup(G, verbose=False):
             group_pair_to_communities[(src_id, dst_id)] = shared
 
     if verbose:
-        avg_communities = (np.mean([len(v) for v in group_pair_to_communities.values()])
-                           if group_pair_to_communities else 0)
+        avg_communities = (
+            np.mean([len(v) for v in group_pair_to_communities.values()])
+            if group_pair_to_communities
+            else 0
+        )
         print(f"  Found {len(group_pair_to_communities)} group pairs")
         print(f"  Average communities per pair: {avg_communities:.1f}")
 
     return group_pair_to_communities
+
 
 def counts_from_fractions(fractions, n_nodes):
 
@@ -167,54 +198,67 @@ def counts_from_fractions(fractions, n_nodes):
     counts = {k: v * K for k, v in p.items()}
     implied_edges = sum(c * k * (k - 1) for k, c in counts.items())
     return K, counts, implied_edges
- 
- 
-def populate_communities(G, num_communities, refine_swaps, loss_goal=0,
-                         seed=None, verbose=True,
-                         size_weight=0.2, size_counts=None, count_weight=10.0,
-                         kind=LOSS_L1):
+
+
+def populate_communities(
+    G,
+    num_communities,
+    refine_swaps,
+    loss_goal=0,
+    seed=None,
+    verbose=True,
+    size_weight=0.2,
+    size_counts=None,
+    count_weight=10.0,
+    kind=LOSS_L1,
+):
     """Assign nodes to communities and refine.
- 
+
     size_counts / count_weight are passed straight to refine_loss and are
     applied whenever size_counts is given -- not only when
     num_communities == N, which was a special case with no reason behind it.
     """
     from asnu.core.rng import np_rng
- 
+
     if not isinstance(num_communities, (int, np.integer)) or num_communities < 1:
-        raise ValueError(
-            f"num_communities must be a positive integer; got {num_communities!r}")
- 
+        raise ValueError(f"num_communities must be a positive integer; got {num_communities!r}")
+
     rng = np_rng()
     n_groups = len(G.group_ids)
     nodes = np.array(list(G.graph.nodes), dtype=np.int64)
     N = len(nodes)
     K = int(num_communities)
- 
-    node_groups = np.array([G.nodes_to_group[int(n)] for n in nodes],
-                           dtype=np.int64)
-    budget = {(int(k[0]), int(k[1])): int(v)
-              for k, v in G.maximum_num_links.items() if v > 0}
- 
+
+    node_groups = np.array([G.nodes_to_group[int(n)] for n in nodes], dtype=np.int64)
+    budget = {(int(k[0]), int(k[1])): int(v) for k, v in G.maximum_num_links.items() if v > 0}
+
     # balanced random start -- the refiner reshapes it immediately
     start = (rng.permutation(N) % K).astype(np.int64)
- 
+
     if verbose:
-        print(f"\nRefining {N:,} nodes into {K:,} communities "
-              f"({refine_swaps:,} swaps)...")
+        print(f"\nRefining {N:,} nodes into {K:,} communities " f"({refine_swaps:,} swaps)...")
         if size_counts:
             want_nodes = sum(k * c for k, c in size_counts.items())
             want_edges = sum(c * k * (k - 1) for k, c in size_counts.items())
-            print(f"  size_counts covers {want_nodes:,.0f} of {N:,} nodes, "
-                  f"implying {want_edges:,.0f} edges "
-                  f"vs budget {sum(budget.values()):,}")
+            print(
+                f"  size_counts covers {want_nodes:,.0f} of {N:,} nodes, "
+                f"implying {want_edges:,.0f} edges "
+                f"vs budget {sum(budget.values()):,}"
+            )
 
     assignments, loss = refine_loss(
-        start, node_groups, budget, n_groups, K, refine_swaps,
-        kind=kind, size_weight=size_weight,
+        start,
+        node_groups,
+        budget,
+        n_groups,
+        K,
+        refine_swaps,
+        kind=kind,
+        size_weight=size_weight,
         size_counts=size_counts,
-        count_weight=count_weight if size_counts else 0.0)
- 
+        count_weight=count_weight if size_counts else 0.0,
+    )
+
     # rebuild the graph structures once, from the final assignment
     G.communities_to_nodes = {}
     G.communities_to_groups = {}
@@ -226,31 +270,30 @@ def populate_communities(G, num_communities, refine_swaps, loss_goal=0,
         G.nodes_to_communities[node] = comm
         G.communities_to_nodes.setdefault((comm, group), []).append(node)
         G.communities_to_groups.setdefault(comm, []).append(group)
- 
+
     K_new = int(assignments.max()) + 1
     G.number_of_communities = K_new
     coord_pos = rng.permutation(K_new)
-    G.node_coordinates = {int(nodes[i]): float(coord_pos[assignments[i]]) / K_new
-                          for i in range(N)}
- 
+    G.node_coordinates = {int(nodes[i]): float(coord_pos[assignments[i]]) / K_new for i in range(N)}
+
     if verbose:
         sizes = np.bincount(assignments, minlength=K_new)
         ne = sizes[sizes > 0]
         print(f"Refinement complete. loss={loss:,.0f}")
-        print(f"  {N:,} nodes -> {K_new:,} communities "
-              f"(size min {ne.min()}, median {int(np.median(ne))}, "
-              f"max {ne.max()})")
- 
-    return loss
- 
+        print(
+            f"  {N:,} nodes -> {K_new:,} communities "
+            f"(size min {ne.min()}, median {int(np.median(ne))}, "
+            f"max {ne.max()})"
+        )
 
+    return loss
 
 
 def connect_all_within_communities(G, verbose=False):
     """
     Connect all nodes within each community to each other.
     """
-    stats = {'total_edges': 0, 'edges_per_community': {}}
+    stats = {"total_edges": 0, "edges_per_community": {}}
 
     communities_nodes = [[] for _ in range(G.number_of_communities)]
     for node, comm in G.nodes_to_communities.items():
@@ -261,17 +304,18 @@ def connect_all_within_communities(G, verbose=False):
         if len(community_nodes) == 0:
             continue
 
-        edges_to_add = [(src, dst) for src, dst in product(community_nodes, repeat=2)
-                        if src != dst]
+        edges_to_add = [(src, dst) for src, dst in product(community_nodes, repeat=2) if src != dst]
         G.graph.add_edges_from(edges_to_add)
 
         edges_added = len(edges_to_add)
-        stats['edges_per_community'][community_id] = edges_added
-        stats['total_edges'] += edges_added
+        stats["edges_per_community"][community_id] = edges_added
+        stats["total_edges"] += edges_added
 
         if (community_id + 1) % 5000 == 0 or community_id == 0:
-            print(f"  Connected {community_id + 1}/{G.number_of_communities} communities "
-                  f"({(community_id + 1) / G.number_of_communities * 100:.1f}%)")
+            print(
+                f"  Connected {community_id + 1}/{G.number_of_communities} communities "
+                f"({(community_id + 1) / G.number_of_communities * 100:.1f}%)"
+            )
 
     return stats
 
@@ -285,24 +329,24 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
 
     unfulfilled_pairs = []
     stats = {
-        'total_pairs': 0,
-        'fulfilled_pairs': 0,
-        'unfulfilled_pairs': 0,
-        'edges_added': 0,
-        'reciprocal_edges_added': 0
+        "total_pairs": 0,
+        "fulfilled_pairs": 0,
+        "unfulfilled_pairs": 0,
+        "edges_added": 0,
+        "reciprocal_edges_added": 0,
     }
 
-    for (src_id, dst_id) in G.maximum_num_links.keys():
+    for src_id, dst_id in G.maximum_num_links.keys():
         existing = G.existing_num_links.get((src_id, dst_id), 0)
         maximum = G.maximum_num_links[(src_id, dst_id)]
-        stats['total_pairs'] += 1
+        stats["total_pairs"] += 1
         if maximum == 0:
             continue
         if existing < maximum:
             unfulfilled_pairs.append((src_id, dst_id, existing, maximum))
-            stats['unfulfilled_pairs'] += 1
+            stats["unfulfilled_pairs"] += 1
         else:
-            stats['fulfilled_pairs'] += 1
+            stats["fulfilled_pairs"] += 1
 
     if verbose:
         print(f"  Total pairs: {stats['total_pairs']}")
@@ -329,23 +373,27 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
                     continue
                 G.graph.add_edge(s, d)
                 G.existing_num_links[(src_id, dst_id)] += 1
-                stats['edges_added'] += 1
+                stats["edges_added"] += 1
                 added_this_round += 1
                 if reciprocity_p > 0 and py_rng().random() < reciprocity_p:
-                    if (G.existing_num_links.get((dst_id, src_id), 0) < G.maximum_num_links.get((dst_id, src_id), 0)
-                            and not G.graph.has_edge(d, s)):
+                    if G.existing_num_links.get((dst_id, src_id), 0) < G.maximum_num_links.get(
+                        (dst_id, src_id), 0
+                    ) and not G.graph.has_edge(d, s):
                         G.graph.add_edge(d, s)
                         G.existing_num_links[(dst_id, src_id)] += 1
-                        stats['reciprocal_edges_added'] += 1
+                        stats["reciprocal_edges_added"] += 1
                         if dst_id == src_id:
-                            stats['edges_added'] += 1
+                            stats["edges_added"] += 1
             if added_this_round == 0:
                 return
 
     total_needed = sum(max - ex for _, _, ex, max in unfulfilled_pairs)
     if unfulfilled_pairs:
-        pbar = (tqdm(total=total_needed, unit='edge', desc='Filling pairs', dynamic_ncols=True)
-                if tqdm and verbose else None)
+        pbar = (
+            tqdm(total=total_needed, unit="edge", desc="Filling pairs", dynamic_ncols=True)
+            if tqdm and verbose
+            else None
+        )
 
         for src_id, dst_id, existing, maximum in unfulfilled_pairs:
             existing = G.existing_num_links.get((src_id, dst_id), 0)
@@ -356,7 +404,7 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
             if not src_nodes or not dst_nodes:
                 continue
 
-            edges_before_pair = stats['edges_added']
+            edges_before_pair = stats["edges_added"]
 
             src_comm = {}
             for node in src_nodes:
@@ -373,7 +421,9 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
             if shared:
                 src_arrs = [np.array(src_comm[c]) for c in shared]
                 dst_arrs = [np.array(dst_comm[c]) for c in shared]
-                weights = np.array([len(s) * len(d) for s, d in zip(src_arrs, dst_arrs)], dtype=float)
+                weights = np.array(
+                    [len(s) * len(d) for s, d in zip(src_arrs, dst_arrs)], dtype=float
+                )
                 weights /= weights.sum()
                 n_comm = len(shared)
                 batch = max((maximum - G.existing_num_links[(src_id, dst_id)]) * 4, 512)
@@ -391,10 +441,14 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
                     if G.existing_num_links[(src_id, dst_id)] >= maximum:
                         break
                     comm_indices = np_rng().choice(n_comm, size=batch, p=weights)
-                    s_batch = src_flat[src_offsets[comm_indices] +
-                                       (np.py_rng().random(batch) * src_lens[comm_indices]).astype(np.int64)]
-                    d_batch = dst_flat[dst_offsets[comm_indices] +
-                                       (np.py_rng().random(batch) * dst_lens[comm_indices]).astype(np.int64)]
+                    s_batch = src_flat[
+                        src_offsets[comm_indices]
+                        + (np.py_rng().random(batch) * src_lens[comm_indices]).astype(np.int64)
+                    ]
+                    d_batch = dst_flat[
+                        dst_offsets[comm_indices]
+                        + (np.py_rng().random(batch) * dst_lens[comm_indices]).astype(np.int64)
+                    ]
                     added_this_round = 0
                     for idx in range(batch):
                         if G.existing_num_links[(src_id, dst_id)] >= maximum:
@@ -404,26 +458,31 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
                             continue
                         G.graph.add_edge(s, d)
                         G.existing_num_links[(src_id, dst_id)] += 1
-                        stats['edges_added'] += 1
+                        stats["edges_added"] += 1
                         added_this_round += 1
                         if reciprocity_p > 0 and py_rng().random() < reciprocity_p:
                             _rev = (dst_id, src_id)
-                            if (G.existing_num_links.get(_rev, 0)
-                                    < G.maximum_num_links.get(_rev, 0)
-                                    and not G.graph.has_edge(d, s)):
+                            if G.existing_num_links.get(_rev, 0) < G.maximum_num_links.get(
+                                _rev, 0
+                            ) and not G.graph.has_edge(d, s):
                                 G.graph.add_edge(d, s)
                                 G.existing_num_links[(dst_id, src_id)] += 1
-                                stats['reciprocal_edges_added'] += 1
+                                stats["reciprocal_edges_added"] += 1
                                 if dst_id == src_id:
-                                    stats['edges_added'] += 1
+                                    stats["edges_added"] += 1
                     if added_this_round == 0:
                         break
 
-            _fill_from_pool(src_nodes, dst_nodes, src_id, dst_id,
-                            needed=maximum - G.existing_num_links[(src_id, dst_id)])
+            _fill_from_pool(
+                src_nodes,
+                dst_nodes,
+                src_id,
+                dst_id,
+                needed=maximum - G.existing_num_links[(src_id, dst_id)],
+            )
 
             if pbar is not None:
-                pbar.update(stats['edges_added'] - edges_before_pair)
+                pbar.update(stats["edges_added"] - edges_before_pair)
 
         if pbar is not None:
             pbar.close()
@@ -439,14 +498,14 @@ def load_communities(G, community_file_path):
     """
     Load community assignments from a JSON file into a NetworkXGraph object.
     """
-    with open(community_file_path, 'r', encoding='utf-8') as f:
+    with open(community_file_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    G.number_of_communities = data['number_of_communities']
+    G.number_of_communities = data["number_of_communities"]
 
     graph_nodes = set(G.graph.nodes)
     G.nodes_to_communities = {}
-    for k, v in data['nodes_to_communities'].items():
+    for k, v in data["nodes_to_communities"].items():
         node = int(k)
         if node in graph_nodes:
             G.nodes_to_communities[node] = v
@@ -466,9 +525,7 @@ def load_communities(G, community_file_path):
             communities_groups[community_id] = set()
         communities_groups[community_id].add(group_id)
 
-    G.communities_to_groups = {
-        comm: list(groups) for comm, groups in communities_groups.items()
-    }
+    G.communities_to_groups = {comm: list(groups) for comm, groups in communities_groups.items()}
 
-    if 'node_coordinates' in data:
-        G.node_coordinates = {int(k): float(v) for k, v in data['node_coordinates'].items()}
+    if "node_coordinates" in data:
+        G.node_coordinates = {int(k): float(v) for k, v in data["node_coordinates"].items()}

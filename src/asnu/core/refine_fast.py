@@ -19,12 +19,18 @@ say.
 
 All variants report the true sum|A-B| at the end so runs stay comparable.
 """
+
 import numpy as np
 from numba import njit
 
 LOSS_L1, LOSS_L2, LOSS_REL1, LOSS_REL2, LOSS_LOG2 = 0, 1, 2, 3, 4
-NAMES = {LOSS_L1: 'L1', LOSS_L2: 'L2', LOSS_REL1: 'rel-L1',
-         LOSS_REL2: 'rel-L2', LOSS_LOG2: 'log-L2'}
+NAMES = {
+    LOSS_L1: "L1",
+    LOSS_L2: "L2",
+    LOSS_REL1: "rel-L1",
+    LOSS_REL2: "rel-L2",
+    LOSS_LOG2: "log-L2",
+}
 
 
 @njit(cache=True)
@@ -48,10 +54,26 @@ def _cost(a, b, kind):
 
 
 @njit(cache=True)
-def _loop(current, groups, budget, comp, achieved, sizes,
-          n_communities, n_groups, n_iterations, kind, seed,
-          size_weight, target_total, spread_weight, target_size,
-          count_weight, size_targets, hist):
+def _loop(
+    current,
+    groups,
+    budget,
+    comp,
+    achieved,
+    sizes,
+    n_communities,
+    n_groups,
+    n_iterations,
+    kind,
+    seed,
+    size_weight,
+    target_total,
+    spread_weight,
+    target_size,
+    count_weight,
+    size_targets,
+    hist,
+):
     np.random.seed(seed)
     n = current.shape[0]
     d = np.zeros(n_groups, dtype=np.int64)
@@ -88,17 +110,23 @@ def _loop(current, groups, budget, comp, achieved, sizes,
         # Only sizes with size_targets >= 0 are constrained; the rest float.
         dCount = 0.0
         if count_weight > 0.0:
-            b0 = sizes[c_old]; b1 = sizes[c_old] - 1
-            b2 = sizes[c_new]; b3 = sizes[c_new] + 1
+            b0 = sizes[c_old]
+            b1 = sizes[c_old] - 1
+            b2 = sizes[c_new]
+            b3 = sizes[c_new] + 1
             for q in range(4):
                 if q == 0:
-                    b = b0; dv2 = -1
+                    b = b0
+                    dv2 = -1
                 elif q == 1:
-                    b = b1; dv2 = 1
+                    b = b1
+                    dv2 = 1
                 elif q == 2:
-                    b = b2; dv2 = -1
+                    b = b2
+                    dv2 = -1
                 else:
-                    b = b3; dv2 = 1
+                    b = b3
+                    dv2 = 1
                 # fold in any earlier bin equal to this one, then skip dupes
                 seen = False
                 net = dv2
@@ -106,13 +134,17 @@ def _loop(current, groups, budget, comp, achieved, sizes,
                     if w == q:
                         continue
                     if w == 0:
-                        bw = b0; dw = -1
+                        bw = b0
+                        dw = -1
                     elif w == 1:
-                        bw = b1; dw = 1
+                        bw = b1
+                        dw = 1
                     elif w == 2:
-                        bw = b2; dw = -1
+                        bw = b2
+                        dw = -1
                     else:
-                        bw = b3; dw = 1
+                        bw = b3
+                        dw = 1
                     if bw == b:
                         if w < q:
                             seen = True
@@ -144,7 +176,8 @@ def _loop(current, groups, budget, comp, achieved, sizes,
             tn = sizes[c_new]
             delta += spread_weight * (
                 (abs(to - 1 - target_size) - abs(to - target_size))
-                + (abs(tn + 1 - target_size) - abs(tn - target_size)))
+                + (abs(tn + 1 - target_size) - abs(tn - target_size))
+            )
         if delta >= 0.0:
             continue
         for h in range(n_groups):
@@ -175,11 +208,24 @@ def _loop(current, groups, budget, comp, achieved, sizes,
     return n_acc
 
 
-def refine_loss(assignments, node_groups, budget, n_groups, n_communities,
-                n_iterations, loss_goal=0.0, _unused=1, seed=42, kind=LOSS_L1,
-                size_weight=0.0, target_total=None,
-                spread_weight=0.0, target_size=None,
-                size_counts=None, count_weight=0.0):
+def refine_loss(
+    assignments,
+    node_groups,
+    budget,
+    n_groups,
+    n_communities,
+    n_iterations,
+    loss_goal=0.0,
+    _unused=1,
+    seed=42,
+    kind=LOSS_L1,
+    size_weight=0.0,
+    target_total=None,
+    spread_weight=0.0,
+    target_size=None,
+    size_counts=None,
+    count_weight=0.0,
+):
     """Refine a partition under the chosen objective.
 
     size_weight > 0 adds  size_weight * |sum_c t_c(t_c-1) - target_total|,
@@ -237,13 +283,29 @@ def refine_loss(assignments, node_groups, budget, n_groups, n_communities,
         for k, v in size_counts.items():
             if 0 <= int(k) < hist_len:
                 st[int(k)] = float(v)
-    hist = np.bincount(np.bincount(cur, minlength=int(n_communities)),
-                       minlength=hist_len).astype(np.int64)[:hist_len]
-    _loop(cur, grp, B, comp, A, sizes, int(n_communities), int(n_groups),
-          int(n_iterations), int(kind), int(seed),
-          size_weight, tt, spread_weight,
-          float(len(cur) / n_communities if target_size is None else target_size),
-          count_weight, st, hist)
+    hist = np.bincount(np.bincount(cur, minlength=int(n_communities)), minlength=hist_len).astype(
+        np.int64
+    )[:hist_len]
+    _loop(
+        cur,
+        grp,
+        B,
+        comp,
+        A,
+        sizes,
+        int(n_communities),
+        int(n_groups),
+        int(n_iterations),
+        int(kind),
+        int(seed),
+        size_weight,
+        tt,
+        spread_weight,
+        float(len(cur) / n_communities if target_size is None else target_size),
+        count_weight,
+        st,
+        hist,
+    )
     return cur, float(np.abs(A - B).sum())
 
 
@@ -262,9 +324,11 @@ def error_profile(assign, groups, budget, n_groups, n_communities):
     rel = np.abs(a - b) / np.maximum(b, 1)
     q = np.quantile(b, [0.5, 0.9, 0.99])
     out = {}
-    for lab, sel in [('light (<p50)', b <= q[0]),
-                     ('mid (p50-p90)', (b > q[0]) & (b <= q[1])),
-                     ('heavy (p90-p99)', (b > q[1]) & (b <= q[2])),
-                     ('top 1%', b > q[2])]:
+    for lab, sel in [
+        ("light (<p50)", b <= q[0]),
+        ("mid (p50-p90)", (b > q[0]) & (b <= q[1])),
+        ("heavy (p90-p99)", (b > q[1]) & (b <= q[2])),
+        ("top 1%", b > q[2]),
+    ]:
         out[lab] = (float(np.abs(a - b)[sel].sum()), float(np.median(rel[sel])))
     return out
