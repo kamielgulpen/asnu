@@ -10,6 +10,7 @@ Output-kolommen: geslacht_src, lft_band_src, geslacht_dst, lft_band_dst, n, fn, 
 """
 
 import pandas as pd
+import numpy as np
 from pathlib import Path
 
 # --- Bestandslocaties -------------------------------------------------
@@ -370,72 +371,104 @@ def print_summary(contact_matrix: pd.DataFrame, label: str):
         ]
         print(top.to_string(index=False))
 
+def _weighted_quantile(values, weights, q):
+    """Quantile of `values` where each carries `weights` (e.g. people)."""
+    values = np.asarray(values, dtype=float)
+    weights = np.asarray(weights, dtype=float)
+    ok = np.isfinite(values) & (weights > 0)
+    if not ok.any():
+        return float('nan')
+    values, weights = values[ok], weights[ok]
+    order = np.argsort(values)
+    values, weights = values[order], weights[order]
+    cum = np.cumsum(weights) - 0.5 * weights
+    cum /= weights.sum()
+    return float(np.interp(q, cum, values))
 
-LAYER_OUTPUT_FILES = {
-    "household": BASE_PATH / "household_matrix.csv",
-    "weekday": BASE_PATH / "weekday_community_matrix.csv",
-    "weekend": BASE_PATH / "weekend_community_matrix.csv",
-}
+
+def robust_error_stats(target_grid, generated_grid, sizes, labels=None) -> dict:
+    """Outlier-resistant companions to mae() and mae_per_person().
+
+    Both means are dominated by a handful of cells: a contact matrix is heavy
+    tailed, so a few very large group pairs can carry most of the total error
+    while the typical pair is fine. These statistics say what the TYPICAL cell
+    and the TYPICAL person look like, and how concentrated the error is.
+
+    Cells where target and generated are both 0 are excluded throughout --
+    most group pairs never interact, and including them makes every median 0.
+
+    Keys:
+      median_abs_cell / p75 / p90    absolute error per active cell
+      median_rel_cell                |err| / target, per cell with target > 0
+      median_pp_group                median over GROUPS of error per person
+      weighted_median_pp             same, weighted by group size, so it reads
+                                     as "the median PERSON's error"
+      top1pct_share / top10pct_share fraction of all error in the worst 1%/10%
+                                     of cells -- near 1 means a few pairs are
+                                     the whole story and the mean is misleading
+      gini_error                     0 = error spread evenly over cells,
+                                     1 = concentrated in a single cell
+    """
+    diff = np.abs(generated_grid - target_grid)
+    active = (target_grid > 0) | (generated_grid > 0)
+    cell = diff[active]
+    total = float(diff.sum())
+
+    with np.errstate(divide='ignore', invalid='ignore'):
+        rel = np.where(target_grid > 0, diff / target_grid, np.nan)
+    rel = rel[np.isfinite(rel)]
+
+    srt = np.sort(cell)[::-1]
+    n = len(srt)
+    def _share(frac):
+        k = max(1, int(round(n * frac)))
+        return float(srt[:k].sum() / total) if total else float('nan')
+
+    s = np.sort(cell)
+    cum = np.cumsum(s)
+    gini = (float((2 * np.arange(1, n + 1) - n - 1).dot(s) / (n * cum[-1]))
+            if n and cum[-1] else float('nan'))
+
+    out = {
+        'active_cells': int(n),
+        'median_abs_cell': float(np.median(cell)) if n else float('nan'),
+        'p75_abs_cell': float(np.percentile(cell, 75)) if n else float('nan'),
+        'p90_abs_cell': float(np.percentile(cell, 90)) if n else float('nan'),
+        'median_rel_cell': float(np.median(rel)) if len(rel) else float('nan'),
+        'top1pct_share': _share(0.01),
+        'top10pct_share': _share(0.10),
+        'gini_error': gini,
+    }
+
+    sizes = np.asarray(sizes, dtype=float)
+    row_abs = np.abs(generated_grid - target_grid).sum(axis=1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        pp = np.where(sizes > 0, row_abs / sizes, np.nan)
+    finite = pp[np.isfinite(pp)]
+    out['median_pp_group'] = float(np.median(finite)) if len(finite) else float('nan')
+    out['weighted_median_pp'] = _weighted_quantile(pp, sizes, 0.5)
+    out['weighted_p90_pp'] = _weighted_quantile(pp, sizes, 0.9)
+    return out
 
 
-if __name__ == "__main__":
-    print("Contactmatrix genereren (household / weekday / weekend)")
-    print("=" * 60)
-
-    if not PARTICIPANTS_FILE.exists() or not CONTACTS_FILE.exists():
-        raise SystemExit(
-            "Kan de invoerbestanden niet vinden. Upload:\n"
-            f"  {PARTICIPANTS_FILE.name}\n"
-            f"  {CONTACTS_FILE.name}\n"
-            f"naar {BASE_PATH}, of pas PARTICIPANTS_FILE / CONTACTS_FILE hierboven aan."
-        )
-    if not SDAY_FILE.exists():
-        raise SystemExit(
-            f"Kan {SDAY_FILE.name} niet vinden op {SDAY_FILE}.\n"
-            "Nodig voor de periodefilter (survey-jaar/-ronde) en de weekdag/weekend-split."
-        )
-    if not POPULATION_FILE.exists():
-        raise SystemExit(
-            f"Kan de populatietabel niet vinden op {POPULATION_FILE}.\n"
-            "Genereer eerst populatie_amsterdam_2023.csv (geslacht,lft,n), of pas POPULATION_FILE aan."
-        )
-
-    df_merged = load_and_prepare_data(PARTICIPANTS_FILE, CONTACTS_FILE, SDAY_FILE)
-    pop = load_population(POPULATION_FILE)
-
-    print("\nRij-verdeling over de drie lagen:")
-    print(df_merged["layer"].value_counts().to_string())
-    print("\nUnieke participanten per laag (kleiner dan de rijentelling => "
-          "meerdere contacten per persoon, dat is normaal):")
-    print(df_merged.groupby("layer")["part_id"].nunique().to_string())
-
-    for layer, out_path in LAYER_OUTPUT_FILES.items():
-        df_layer = df_merged[df_merged["layer"] == layer]
-        if df_layer.empty:
-            print(f"\nLaag '{layer}': geen rijen, wordt overgeslagen.")
-            continue
-        contact_matrix = create_contact_matrix(df_layer, pop)
-        print_summary(contact_matrix, layer)
-
-        corrected = apply_reciprocity_correction(contact_matrix)
-        raw_total = contact_matrix['n_scaled_population'].sum()
-        corrected_total = corrected['n'].sum() if len(corrected) else 0
-        print(f"\nReciprocity-correctie ({layer}): {len(contact_matrix)} -> {len(corrected)} paren, "
-              f"totaal populatie-geprojecteerd {raw_total:,.0f} -> {corrected_total:,} "
-              f"gecorrigeerde contactgebeurtenissen")
-
-        # Let op: alleen deze 5 kolommen naar het ASNU-bestand -- generate()
-        # herkent ELKE kolom die op "_src"/"_dst" eindigt als karakteristiek
-        # (dat is hoe het pops_path en links_path aan elkaar koppelt), dus
-        # bijv. "pop_src" zou daar ook in meegenomen worden en een niet-
-        # bestaande "pop"-karakteristiek doen zoeken. Diagnostiek-kolommen
-        # (pop_src/pop_dst/T_forward_raw/T_reverse_raw/n_sample) gaan naar
-        # een apart bestand.
-        asnu_cols = ['geslacht_src', 'lft_band_src', 'geslacht_dst', 'lft_band_dst', 'n']
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        corrected[asnu_cols].to_csv(out_path, index=False)
-        print(f"Weggeschreven naar: {out_path}")
-
-        diag_path = out_path.with_name(out_path.stem + '_diagnostics.csv')
-        corrected.to_csv(diag_path, index=False)
-        print(f"Diagnostiek weggeschreven naar: {diag_path}")
+def print_robust_stats(target_grid, generated_grid, sizes, layer_name: str):
+    """Robust summary printed next to the mean-based figures."""
+    r = robust_error_stats(target_grid, generated_grid, sizes)
+    n_people = float(np.sum(sizes))
+    total = float(np.abs(target_grid - generated_grid).sum())
+    print(f"\nRobust error summary ({layer_name}):")
+    print(f"  active cells             {r['active_cells']:,} of {target_grid.size:,}")
+    print(f"  per cell   mean          {mae(target_grid, generated_grid):10,.2f}")
+    print(f"             median        {r['median_abs_cell']:10,.2f}"
+          f"   p75 {r['p75_abs_cell']:,.2f}   p90 {r['p90_abs_cell']:,.2f}")
+    print(f"             median rel    {r['median_rel_cell']:10.1%}"
+          f"   <- typical cell is off by this fraction of its target")
+    print(f"  per person mean          {total / n_people:10,.3f}")
+    print(f"             median person {r['weighted_median_pp']:10,.3f}"
+          f"   p90 {r['weighted_p90_pp']:,.3f}")
+    print(f"             median group  {r['median_pp_group']:10,.3f}")
+    print(f"  concentration            top 1% of cells hold "
+          f"{r['top1pct_share']:.1%} of all error, top 10% hold "
+          f"{r['top10pct_share']:.1%}")
+    print(f"                           gini {r['gini_error']:.3f}"
+          f"  ({'few cells dominate; prefer the medians' if r['gini_error'] > 0.6 else 'error is fairly spread; the mean is representative'})")

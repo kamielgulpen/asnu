@@ -308,3 +308,210 @@ def plot_clustering_distribution(G: nx.DiGraph, layer_name: str, out_path, sampl
     if show:
         plt.show()
     plt.close(fig)
+
+
+def group_sizes(G: nx.DiGraph, characteristics: list, labels: list) -> np.ndarray:
+    """Number of nodes per group, aligned to the grid axis.
+    Takes the `labels` that target_and_generated_grids() already returns, so
+    no separate index has to be threaded around. Labels are built the same way
+    matrix_to_grid() builds them ('-'.join of the characteristic values), and
+    a group absent from the graph counts 0 rather than raising -- the grid
+    axis is the union over target and generated, so it can contain groups the
+    network has no nodes for.
+    """
+    counts = {}
+    for _, attrs in G.nodes(data=True):
+        key = '-'.join(str(attrs[c]) for c in characteristics)
+        counts[key] = counts.get(key, 0) + 1
+    return np.array([counts.get(k, 0) for k in labels], dtype=float)
+ 
+ 
+def mae_per_person(target_grid, generated_grid, sizes) -> float:
+    """Mean absolute error expressed per PERSON rather than per matrix cell.
+ 
+    mae() averages |target - generated| over cells, so its value depends on how
+    finely the population is split: the same network scored on a 20x20 matrix
+    and a 240x240 one gives numbers that differ by ~144x purely because the
+    cells got smaller. Dividing the TOTAL absolute error by the number of
+    people removes that dependence and reads directly as "contacts per person
+    that ended up in the wrong place".
+ 
+    Note the grid counts DIRECTED contacts (row = source), so this is misplaced
+    outgoing contacts per person. Halve it if you want undirected contacts.
+    """
+    if target_grid.shape != generated_grid.shape:
+        raise ValueError(
+            f"Shape-mismatch {target_grid.shape} vs {generated_grid.shape} -- "
+            "build both grids with target_and_generated_grids()."
+        )
+    total_people = float(np.sum(sizes))
+    if total_people == 0:
+        return float('nan')
+    return float(np.abs(target_grid - generated_grid).sum() / total_people)
+ 
+ 
+def error_per_person_by_group(target_grid, generated_grid, sizes, labels) -> pd.DataFrame:
+    """Per-group breakdown of the per-person error.
+ 
+    For each group g, sums |target - generated| across that group's ROW (its
+    outgoing contacts) and divides by the number of people in g. Groups whose
+    contacts are hardest to place show up here even when the global figure
+    looks acceptable, because a small group with a large deficit contributes
+    little to the average but a lot to its own members' experience.
+ 
+    Also reports the signed error, so over- and under-generation are
+    distinguishable: a group can have a large absolute error while being
+    roughly balanced overall.
+    """
+    if target_grid.shape != generated_grid.shape:
+        raise ValueError(
+            f"Shape-mismatch {target_grid.shape} vs {generated_grid.shape} -- "
+            "build both grids with target_and_generated_grids()."
+        )
+    sizes = np.asarray(sizes, dtype=float)
+    diff = generated_grid - target_grid
+    abs_row = np.abs(diff).sum(axis=1)
+    signed_row = diff.sum(axis=1)
+    target_row = target_grid.sum(axis=1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        per_person = np.where(sizes > 0, abs_row / sizes, np.nan)
+        signed_pp = np.where(sizes > 0, signed_row / sizes, np.nan)
+        rel = np.where(target_row > 0, abs_row / target_row, np.nan)
+        target_pp = np.where(sizes > 0, target_row / sizes, np.nan)
+    return pd.DataFrame({
+        'group': labels,
+        'n_people': sizes.astype(int),
+        'target_per_person': target_pp,
+        'abs_error_per_person': per_person,
+        'signed_error_per_person': signed_pp,
+        'rel_error': rel,
+    }).sort_values('abs_error_per_person', ascending=False, ignore_index=True)
+ 
+ 
+def print_matrix_fidelity(target_grid, generated_grid, sizes, layer_name: str,
+                          labels=None, top_n=5):
+    """One-line summary in both units, plus the worst-served groups."""
+    n = float(np.sum(sizes))
+    tot = float(np.abs(target_grid - generated_grid).sum())
+    print(f"\nMatrix fidelity ({layer_name}):")
+    print(f"  cells                  {target_grid.size:,} "
+          f"({target_grid.shape[0]} x {target_grid.shape[1]})")
+    print(f"  people                 {n:,.0f}")
+    print(f"  target contacts        {target_grid.sum():,.0f} "
+          f"({target_grid.sum()/n:.2f} per person)")
+    print(f"  generated contacts     {generated_grid.sum():,.0f} "
+          f"({generated_grid.sum()/n:.2f} per person)")
+    print(f"  total absolute error   {tot:,.0f} "
+          f"({tot/max(target_grid.sum(), 1):.1%} of target)")
+    print(f"  MAE per cell           {mae(target_grid, generated_grid):,.2f}")
+    print(f"  MAE per person         {tot/n:,.3f}   <- scale-free")
+    if labels is not None and top_n:
+        df = error_per_person_by_group(target_grid, generated_grid, sizes, labels)
+        print(f"  worst {top_n} groups (abs error per person):")
+        for _, r in df.head(top_n).iterrows():
+            print(f"    {r['group']:<28} {r['abs_error_per_person']:8.2f} "
+                  f"(target {r['target_per_person']:.2f}/person, "
+                  f"n={int(r['n_people']):,})")
+ 
+
+def _weighted_quantile(values, weights, q):
+    """Quantile of `values` where each carries `weights` (e.g. people)."""
+    values = np.asarray(values, dtype=float)
+    weights = np.asarray(weights, dtype=float)
+    ok = np.isfinite(values) & (weights > 0)
+    if not ok.any():
+        return float('nan')
+    values, weights = values[ok], weights[ok]
+    order = np.argsort(values)
+    values, weights = values[order], weights[order]
+    cum = np.cumsum(weights) - 0.5 * weights
+    cum /= weights.sum()
+    return float(np.interp(q, cum, values))
+
+
+def robust_error_stats(target_grid, generated_grid, sizes, labels=None) -> dict:
+    """Outlier-resistant companions to mae() and mae_per_person().
+
+    Both means are dominated by a handful of cells: a contact matrix is heavy
+    tailed, so a few very large group pairs can carry most of the total error
+    while the typical pair is fine. These statistics say what the TYPICAL cell
+    and the TYPICAL person look like, and how concentrated the error is.
+
+    Cells where target and generated are both 0 are excluded throughout --
+    most group pairs never interact, and including them makes every median 0.
+
+    Keys:
+      median_abs_cell / p75 / p90    absolute error per active cell
+      median_rel_cell                |err| / target, per cell with target > 0
+      median_pp_group                median over GROUPS of error per person
+      weighted_median_pp             same, weighted by group size, so it reads
+                                     as "the median PERSON's error"
+      top1pct_share / top10pct_share fraction of all error in the worst 1%/10%
+                                     of cells -- near 1 means a few pairs are
+                                     the whole story and the mean is misleading
+      gini_error                     0 = error spread evenly over cells,
+                                     1 = concentrated in a single cell
+    """
+    diff = np.abs(generated_grid - target_grid)
+    active = (target_grid > 0) | (generated_grid > 0)
+    cell = diff[active]
+    total = float(diff.sum())
+
+    with np.errstate(divide='ignore', invalid='ignore'):
+        rel = np.where(target_grid > 0, diff / target_grid, np.nan)
+    rel = rel[np.isfinite(rel)]
+
+    srt = np.sort(cell)[::-1]
+    n = len(srt)
+    def _share(frac):
+        k = max(1, int(round(n * frac)))
+        return float(srt[:k].sum() / total) if total else float('nan')
+
+    s = np.sort(cell)
+    cum = np.cumsum(s)
+    gini = (float((2 * np.arange(1, n + 1) - n - 1).dot(s) / (n * cum[-1]))
+            if n and cum[-1] else float('nan'))
+
+    out = {
+        'active_cells': int(n),
+        'median_abs_cell': float(np.median(cell)) if n else float('nan'),
+        'p75_abs_cell': float(np.percentile(cell, 75)) if n else float('nan'),
+        'p90_abs_cell': float(np.percentile(cell, 90)) if n else float('nan'),
+        'median_rel_cell': float(np.median(rel)) if len(rel) else float('nan'),
+        'top1pct_share': _share(0.01),
+        'top10pct_share': _share(0.10),
+        'gini_error': gini,
+    }
+
+    sizes = np.asarray(sizes, dtype=float)
+    row_abs = np.abs(generated_grid - target_grid).sum(axis=1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        pp = np.where(sizes > 0, row_abs / sizes, np.nan)
+    finite = pp[np.isfinite(pp)]
+    out['median_pp_group'] = float(np.median(finite)) if len(finite) else float('nan')
+    out['weighted_median_pp'] = _weighted_quantile(pp, sizes, 0.5)
+    out['weighted_p90_pp'] = _weighted_quantile(pp, sizes, 0.9)
+    return out
+
+
+def print_robust_stats(target_grid, generated_grid, sizes, layer_name: str):
+    """Robust summary printed next to the mean-based figures."""
+    r = robust_error_stats(target_grid, generated_grid, sizes)
+    n_people = float(np.sum(sizes))
+    total = float(np.abs(target_grid - generated_grid).sum())
+    print(f"\nRobust error summary ({layer_name}):")
+    print(f"  active cells             {r['active_cells']:,} of {target_grid.size:,}")
+    print(f"  per cell   mean          {mae(target_grid, generated_grid):10,.2f}")
+    print(f"             median        {r['median_abs_cell']:10,.2f}"
+          f"   p75 {r['p75_abs_cell']:,.2f}   p90 {r['p90_abs_cell']:,.2f}")
+    print(f"             median rel    {r['median_rel_cell']:10.1%}"
+          f"   <- typical cell is off by this fraction of its target")
+    print(f"  per person mean          {total / n_people:10,.3f}")
+    print(f"             median person {r['weighted_median_pp']:10,.3f}"
+          f"   p90 {r['weighted_p90_pp']:,.3f}")
+    print(f"             median group  {r['median_pp_group']:10,.3f}")
+    print(f"  concentration            top 1% of cells hold "
+          f"{r['top1pct_share']:.1%} of all error, top 10% hold "
+          f"{r['top10pct_share']:.1%}")
+    print(f"                           gini {r['gini_error']:.3f}"
+          f"  ({'few cells dominate; prefer the medians' if r['gini_error'] > 0.6 else 'error is fairly spread; the mean is representative'})")

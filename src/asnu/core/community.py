@@ -16,8 +16,8 @@ from itertools import product
 import numpy as np
 from tqdm import tqdm
 
-from asnu.core.refine_fast import refine_loss, LOSS_L1
-from asnu.core.rng import np_rng, py_rng, set_seed
+from asnu.core.refine import refine_loss, LOSS_LOG2, LOSS_L1
+from asnu.core.rng import derive_seed, np_rng, py_rng, set_seed
 
 DEFAULT_COMMUNITY_FRACTION = 0.01
 
@@ -218,11 +218,12 @@ def populate_communities(
     applied whenever size_counts is given -- not only when
     num_communities == N, which was a special case with no reason behind it.
     """
-    from asnu.core.rng import np_rng
 
     if not isinstance(num_communities, (int, np.integer)) or num_communities < 1:
         raise ValueError(f"num_communities must be a positive integer; got {num_communities!r}")
 
+    if seed is not None:
+        set_seed(seed)
     rng = np_rng()
     n_groups = len(G.group_ids)
     nodes = np.array(list(G.graph.nodes), dtype=np.int64)
@@ -253,6 +254,7 @@ def populate_communities(
         n_groups,
         K,
         refine_swaps,
+        seed=derive_seed(1),
         kind=kind,
         size_weight=size_weight,
         size_counts=size_counts,
@@ -443,11 +445,11 @@ def fill_unfulfilled_group_pairs(G, reciprocity_p, verbose=True):
                     comm_indices = np_rng().choice(n_comm, size=batch, p=weights)
                     s_batch = src_flat[
                         src_offsets[comm_indices]
-                        + (np.py_rng().random(batch) * src_lens[comm_indices]).astype(np.int64)
+                        + (np_rng().random(batch) * src_lens[comm_indices]).astype(np.int64)
                     ]
                     d_batch = dst_flat[
                         dst_offsets[comm_indices]
-                        + (np.py_rng().random(batch) * dst_lens[comm_indices]).astype(np.int64)
+                        + (np_rng().random(batch) * dst_lens[comm_indices]).astype(np.int64)
                     ]
                     added_this_round = 0
                     for idx in range(batch):

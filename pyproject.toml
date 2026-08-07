@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Kamiel Gulpen" }
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.9"
 keywords = [
     "social-networks",
     "network-generation",
