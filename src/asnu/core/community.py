@@ -15,7 +15,7 @@ from itertools import product
 import numpy as np
 from tqdm import tqdm
 
-from asnu.core.refine import refine_communities_move
+from asnu.core.refine_fast import refine_loss, error_profile, LOSS_L1, LOSS_LOG2
 from asnu.core.rng import derive_seed, np_rng, py_rng, set_seed
 
 DEFAULT_COMMUNITY_FRACTION = 0.01
@@ -25,7 +25,7 @@ def create_communities(pops_path, links_path, scale, fraction_of_communities=Non
                        output_path='communities.json',
                        pop_column='n', src_suffix='_src', dst_suffix='_dst',
                        link_column='n', verbose=True,
-                       refine_swaps=300_000, loss_goal=0, seed=None,
+                       refine_swaps=300_000, loss_goal=0, size_counts=None, size_weight=None, count_weight=None, seed=None,
                        base_path='graph_data'):
     """Derive a community partition from population and interaction data.
 
@@ -93,7 +93,7 @@ def create_communities(pops_path, links_path, scale, fraction_of_communities=Non
         1, int(fraction_of_communities * G.graph.number_of_nodes()))
 
     loss = populate_communities(G, number_of_communities, refine_swaps,
-                                loss_goal=loss_goal, seed=seed, verbose=verbose)
+                                loss_goal=loss_goal, size_counts=size_counts, size_weight=size_weight, count_weight=count_weight, seed=seed, verbose=verbose)
 
     # ── Serialize to JSON ─────────────────────────────────────────────────
     data = {
@@ -158,151 +158,92 @@ def build_group_pair_to_communities_lookup(G, verbose=False):
 
     return group_pair_to_communities
 
+def counts_from_fractions(fractions, n_nodes):
 
-def populate_communities(G, num_communities, refine_swaps, loss_goal=0, seed=None,
-                         verbose=True):
-    """Assign nodes to communities, then refine the partition.
-
-    Nodes from each group are shuffled and distributed proportionally across all
-    communities (favouring those with the most headroom), then handed to the
-    local-search refinement kernel to minimise the edge-budget loss.
-
-    Parameters
-    ----------
-    G : NetworkXGraph
-        Graph with nodes and `maximum_num_links` already initialised.
-    num_communities : int
-        Number of communities to create. Must be a positive integer.
-    refine_swaps : int
-        Number of local-search move attempts.
-    loss_goal : float, optional
-        Stop refining once the loss reaches this value.
-    seed : int, optional
-        Seed for reproducibility. ``None`` means non-deterministic.
-    verbose : bool, optional
-        Print progress information.
-
-    Returns
-    -------
-    float
-        The final refinement loss.
-
-    Raises
-    ------
-    ValueError
-        If `num_communities` is not a positive integer.
+    tot = sum(fractions.values())
+    p = {int(k): v / tot for k, v in fractions.items()}
+    mean = sum(k * v for k, v in p.items())
+    K = int(round(n_nodes / mean))
+    counts = {k: v * K for k, v in p.items()}
+    implied_edges = sum(c * k * (k - 1) for k, c in counts.items())
+    return K, counts, implied_edges
+ 
+ 
+def populate_communities(G, num_communities, refine_swaps, loss_goal=0,
+                         seed=None, verbose=True,
+                         size_weight=0.2, size_counts=None, count_weight=10.0,
+                         kind=LOSS_L1):
+    """Assign nodes to communities and refine.
+ 
+    size_counts / count_weight are passed straight to refine_loss and are
+    applied whenever size_counts is given -- not only when
+    num_communities == N, which was a special case with no reason behind it.
     """
+    from asnu.core.rng import np_rng
+ 
     if not isinstance(num_communities, (int, np.integer)) or num_communities < 1:
         raise ValueError(
             f"num_communities must be a positive integer; got {num_communities!r}")
-
-    n_groups = len(G.group_ids)
+ 
     rng = np_rng()
-    sorted_groups = sorted(int(g) for g in G.group_ids)
-    group_nodes_map = {g: list(G.group_to_nodes.get(g, [])) for g in sorted_groups}
-    N = G.graph.number_of_nodes()
-    K = num_communities
-
-    def _proportional_alloc(weights, total):
-        w = np.array(weights, dtype=np.float64)
-        w_sum = w.sum()
-        if w_sum == 0:
-            base = total // len(w)
-            sizes = [base] * len(w)
-            for i in range(total % len(w)):
-                sizes[i] += 1
-            return sizes
-        floats = w / w_sum * total
-        sizes = np.maximum(1, np.floor(floats).astype(int)).tolist()
-        remainder = total - sum(sizes)
-        fracs = (floats - np.floor(floats)).tolist()
-        for i in sorted(range(len(fracs)), key=lambda x: -fracs[x]):
-            if remainder <= 0:
-                break
-            sizes[i] += 1
-            remainder -= 1
-        return sizes
-
-    G.number_of_communities = K
-    target = max(1, N // K)
-    community_count = np.zeros(K, dtype=np.int64)
-
-    for gid in sorted_groups:
-        nodes = np.array(group_nodes_map[gid], dtype=np.int64)
-        if len(nodes) == 0:
-            continue
-        rng.shuffle(nodes)
-        chosen = list(range(K))
-
-        headroom = np.array([max(0, target - community_count[c]) for c in chosen], dtype=np.float64)
-        if headroom.sum() == 0:
-            headroom = np.ones(len(chosen), dtype=np.float64)
-        alloc = _proportional_alloc(headroom.tolist(), len(nodes))
-
-        idx = 0
-        for comm, count in zip(chosen, alloc):
-            community_count[comm] += count
-            for node in nodes[idx:idx + count]:
-                node_int = int(node)
-                G.communities_to_nodes.setdefault((comm, gid), []).append(node_int)
-                G.nodes_to_communities[node_int] = comm
-                G.communities_to_groups.setdefault(comm, []).append(gid)
-            idx += count
-
+    n_groups = len(G.group_ids)
+    nodes = np.array(list(G.graph.nodes), dtype=np.int64)
+    N = len(nodes)
+    K = int(num_communities)
+ 
+    node_groups = np.array([G.nodes_to_group[int(n)] for n in nodes],
+                           dtype=np.int64)
+    budget = {(int(k[0]), int(k[1])): int(v)
+              for k, v in G.maximum_num_links.items() if v > 0}
+ 
+    # balanced random start -- the refiner reshapes it immediately
+    start = (rng.permutation(N) % K).astype(np.int64)
+ 
     if verbose:
-        print(f"\nRefining communities with {refine_swaps} swap iterations...")
+        print(f"\nRefining {N:,} nodes into {K:,} communities "
+              f"({refine_swaps:,} swaps)...")
+        if size_counts:
+            want_nodes = sum(k * c for k, c in size_counts.items())
+            want_edges = sum(c * k * (k - 1) for k, c in size_counts.items())
+            print(f"  size_counts covers {want_nodes:,.0f} of {N:,} nodes, "
+                  f"implying {want_edges:,.0f} edges "
+                  f"vs budget {sum(budget.values()):,}")
 
-    refine_nodes = np.array(list(G.graph.nodes), dtype=np.int64)
-    refine_node_groups = np.array(
-        [G.nodes_to_group[n] for n in refine_nodes], dtype=np.int64
-    )
-    refine_assignments = np.array(
-        [G.nodes_to_communities[int(n)] for n in refine_nodes], dtype=np.int64
-    )
-    refine_budget = {(int(k[0]), int(k[1])): int(v)
-                        for k, v in G.maximum_num_links.items() if v > 0}
-
-    new_assignments, loss = refine_communities_move(
-        refine_assignments,
-        refine_node_groups,
-        refine_budget,
-        n_groups,
-        G.number_of_communities,
-        refine_swaps,
-        loss_goal,
-        1,
-        derive_seed(1),
-    )
-
+    assignments, loss = refine_loss(
+        start, node_groups, budget, n_groups, K, refine_swaps,
+        kind=kind, size_weight=size_weight,
+        size_counts=size_counts,
+        count_weight=count_weight if size_counts else 0.0)
+ 
+    # rebuild the graph structures once, from the final assignment
     G.communities_to_nodes = {}
     G.communities_to_groups = {}
     G.nodes_to_communities = {}
-    for i in range(len(refine_nodes)):
-        node = int(refine_nodes[i])
-        comm = int(new_assignments[i])
-        group = int(refine_node_groups[i])
+    for i in range(N):
+        node = int(nodes[i])
+        comm = int(assignments[i])
+        group = int(node_groups[i])
         G.nodes_to_communities[node] = comm
         G.communities_to_nodes.setdefault((comm, group), []).append(node)
         G.communities_to_groups.setdefault(comm, []).append(group)
-
-    if verbose:
-        print("Refinement complete.")
-
-    K_new = int(new_assignments.max()) + 1
+ 
+    K_new = int(assignments.max()) + 1
     G.number_of_communities = K_new
     coord_pos = rng.permutation(K_new)
-    node_coordinates = {}
-    for i in range(len(refine_nodes)):
-        node_int = int(refine_nodes[i])
-        comm = int(new_assignments[i])
-        theta_c = float(coord_pos[comm]) / K_new
-        node_coordinates[node_int] = (theta_c) % 1.0
-
-    G.node_coordinates = node_coordinates
+    G.node_coordinates = {int(nodes[i]): float(coord_pos[assignments[i]]) / K_new
+                          for i in range(N)}
+ 
     if verbose:
-        print(f"\nAssignment complete: {N} nodes -> {K_new} communities")
-
+        sizes = np.bincount(assignments, minlength=K_new)
+        ne = sizes[sizes > 0]
+        print(f"Refinement complete. loss={loss:,.0f}")
+        print(f"  {N:,} nodes -> {K_new:,} communities "
+              f"(size min {ne.min()}, median {int(np.median(ne))}, "
+              f"max {ne.max()})")
+ 
     return loss
+ 
+
 
 
 def connect_all_within_communities(G, verbose=False):

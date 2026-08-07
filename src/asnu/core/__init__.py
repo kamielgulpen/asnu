@@ -14,6 +14,8 @@ from asnu.core.graph import NetworkXGraph
 from asnu.core.grn import establish_links, establish_links_phase_b
 from asnu.core.rng import set_seed
 from asnu.core.utils import desc_groups, find_nodes, read_file, stratified_allocate
+from asnu.core.refine_fast import refine_loss
+
 
 __all__ = [
     'generate',
@@ -30,4 +32,5 @@ __all__ = [
     'desc_groups',
     'stratified_allocate',
     'set_seed',
+    'refine_loss',
 ]
