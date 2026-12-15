@@ -220,4 +220,3 @@ __marimo__/
 *.csv
 *.npz
 *.json
-/databenchmarks/results/*/sir_runs.parquet
