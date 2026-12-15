@@ -177,14 +177,20 @@ def _serialise(nodes_to_communities, n_communities, nodes_to_group, seed=42):
 
 
 def _estimate_cloned_loss(sig, factor, budget):
-    """loss = sum_pairs |achieved - budget|, achieved = f * sum_c count_g*count_h."""
+    """loss = sum_pairs |achieved - budget|.
+
+    achieved(g, h) = f * sum_c n_g(c) * n_h(c) for g != h, and
+    f * sum_c n_g(c) * (n_g(c) - 1) on the diagonal -- the same convention as
+    refine.refine_loss (a node is not its own contact).
+    """
     if budget is None:
         return None
     achieved = defaultdict(int)
     for gc in sig.values():
         for g, cg in gc.items():
             for h, ch in gc.items():
-                achieved[(g, h)] += cg * ch * factor
+                pairs = cg * (cg - 1) if g == h else cg * ch
+                achieved[(g, h)] += pairs * factor
 
     loss = sum(abs(av - budget.get(k, 0)) for k, av in achieved.items())
     loss += sum(abs(bv) for k, bv in budget.items() if k not in achieved)

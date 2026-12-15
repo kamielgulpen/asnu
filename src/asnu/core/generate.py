@@ -18,7 +18,7 @@ Examples
 >>> G.graph.number_of_nodes(), G.graph.number_of_edges()
 """
 import os
-import shutil
+import warnings
 from collections import defaultdict
 
 from asnu.core.rng import set_seed
@@ -97,6 +97,14 @@ def _compute_maximum_num_links(G, links_path, scale, src_suffix='_src',
     # income sub-groups that map to the same group ID after enrichment);
     # dropping duplicates would lose those counts.
     mask = src_id_series.notna().values & dst_id_series.notna().values
+    n_unmatched = int((~mask).sum())
+    if n_unmatched:
+        dropped = float(df_n_group_links[link_column].values[~mask].sum())
+        warnings.warn(
+            f"{n_unmatched} row(s) of {links_path} ({dropped:g} contacts) match no "
+            f"group in the population file and were ignored. Check that group "
+            f"labels and their types agree between the two files.",
+            stacklevel=3)
     src_raw = src_id_series.values[mask].astype(_np.int64)
     dst_raw = dst_id_series.values[mask].astype(_np.int64)
     n_raw = df_n_group_links[link_column].values[mask].astype(_np.float64)
@@ -349,8 +357,9 @@ def generate(pops_path, links_path, scale, reciprocity,
     transitivity : float
         Probability in [0, 1] of closing a triangle after placing an edge.
     base_path : str, optional
-        Output directory for the saved graph (default 'graph_data'). Note that
-        this directory is deleted and recreated on every call.
+        Output directory for the saved graph (default 'graph_data'). It is
+        created if needed; an existing ``graph.npz`` in it is overwritten, but
+        nothing else in the directory is touched.
     verbose : bool, optional
         Print progress information (default True).
     pop_column, src_suffix, dst_suffix, link_column : str, optional
@@ -403,6 +412,11 @@ def generate(pops_path, links_path, scale, reciprocity,
                           ('bridge_probability', bridge_probability)):
         if not 0 <= _value <= 1:
             raise ValueError(f"{_name} must be in [0, 1]; got {_value!r}")
+    for _name, _value in (('internal_transitivity', internal_transitivity),
+                          ('external_transitivity', external_transitivity)):
+        # -1.0 is the sentinel for "inherit transitivity".
+        if _value != -1.0 and not 0 <= _value <= 1:
+            raise ValueError(f"{_name} must be in [0, 1] or -1.0; got {_value!r}")
 
     set_seed(seed)
 
@@ -412,9 +426,10 @@ def generate(pops_path, links_path, scale, reciprocity,
         print("=" * 60)
         print("\nStep 1: Creating nodes from population data...")
 
-    if os.path.exists(base_path):
-        shutil.rmtree(base_path)
-    os.makedirs(base_path)
+    # Only the file we write is replaced. Removing the whole directory (as
+    # earlier versions did) would delete unrelated files if a user pointed
+    # base_path at, say, their project folder.
+    os.makedirs(base_path, exist_ok=True)
 
     G = NetworkXGraph(base_path)
     init_nodes(G, pops_path, scale, pop_column=pop_column)

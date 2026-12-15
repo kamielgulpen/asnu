@@ -82,9 +82,6 @@ class NetworkXGraph:
                     queue.append(neighbor)
                     extracted_nodes.append(neighbor)
 
-        if os.path.exists(output_path):
-            import shutil
-            shutil.rmtree(output_path)
         os.makedirs(output_path, exist_ok=True)
 
         extracted_set = set(extracted_nodes)

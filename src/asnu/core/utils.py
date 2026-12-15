@@ -1,5 +1,7 @@
 """Utility functions used during graph generation."""
 
+import os
+
 import pandas as pd
 
 
@@ -54,12 +56,18 @@ def find_nodes(G, **attrs):
 
 
 def read_file(path):
-    """Read a CSV, XLSX, or Parquet file into a pandas DataFrame."""
-    if path.endswith('.csv'):
+    """Read a CSV, XLSX, or Parquet file into a pandas DataFrame.
+
+    `path` may be a ``str`` or any ``os.PathLike``; the extension is matched
+    case-insensitively.
+    """
+    path = os.fspath(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.csv':
         return pd.read_csv(path)
-    elif path.endswith('.xlsx'):
+    if ext == '.xlsx':
         return pd.read_excel(path)
-    elif path.endswith('.parquet'):
+    if ext == '.parquet':
         return pd.read_parquet(path)
     raise ValueError(f"Unsupported file format: {path}")
 

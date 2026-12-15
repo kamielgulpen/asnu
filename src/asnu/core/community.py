@@ -308,12 +308,17 @@ def connect_all_within_communities(G, verbose=False):
 
         edges_to_add = [(src, dst) for src, dst in product(community_nodes, repeat=2) if src != dst]
         G.graph.add_edges_from(edges_to_add)
+        # keep the per-group-pair counts in step with the graph, as the
+        # sampling path does
+        for src, dst in edges_to_add:
+            pair = (G.nodes_to_group[src], G.nodes_to_group[dst])
+            G.existing_num_links[pair] = G.existing_num_links.get(pair, 0) + 1
 
         edges_added = len(edges_to_add)
         stats["edges_per_community"][community_id] = edges_added
         stats["total_edges"] += edges_added
 
-        if (community_id + 1) % 5000 == 0 or community_id == 0:
+        if verbose and ((community_id + 1) % 5000 == 0 or community_id == 0):
             print(
                 f"  Connected {community_id + 1}/{G.number_of_communities} communities "
                 f"({(community_id + 1) / G.number_of_communities * 100:.1f}%)"
