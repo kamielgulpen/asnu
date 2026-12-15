@@ -1,0 +1,17 @@
+# layer H: target avg_clustering 0.6046, achieved 0.6020; 8 grid points within tolerance 0.02
+[generators.asnu_layered_calibrated.H]
+size_multiplier = 0.5
+bridge_probability = 0.0
+transitivity = 0.3
+
+# layer S: target avg_clustering 0.0158, achieved 0.0512; 0 grid points within tolerance 0.02
+[generators.asnu_layered_calibrated.S]
+size_multiplier = 4.0
+bridge_probability = 0.8
+transitivity = 0.0
+
+# layer W: target avg_clustering 0.2281, achieved 0.2252; 1 grid points within tolerance 0.02
+[generators.asnu_layered_calibrated.W]
+size_multiplier = 0.25
+bridge_probability = 0.8
+transitivity = 0.1

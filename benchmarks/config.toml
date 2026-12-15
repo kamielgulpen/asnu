@@ -145,3 +145,21 @@ union = ["asnu_calibrated", "sbm", "bter_oracle"]
 # layers' (ASSUMPTION; a sensitivity check, not an estimate), capped at max_T.
 household_T_ratio = 2.0
 max_T = 0.95
+
+# Per-layer calibration, from results/2026-12-15_layers/layer_calibrated.toml
+# (each layer calibrated to its own average clustering on truth seed 1).
+# S could not reach its target (best 0.051 vs 0.016).
+[generators.asnu_layered_calibrated.H]
+size_multiplier = 0.5
+bridge_probability = 0.0
+transitivity = 0.3
+
+[generators.asnu_layered_calibrated.S]
+size_multiplier = 4.0
+bridge_probability = 0.8
+transitivity = 0.0
+
+[generators.asnu_layered_calibrated.W]
+size_multiplier = 0.25
+bridge_probability = 0.8
+transitivity = 0.1

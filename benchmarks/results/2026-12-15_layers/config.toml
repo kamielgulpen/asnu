@@ -1,0 +1,131 @@
+# Step 2 benchmark: ASNU against classic generators, with a SynthPops
+# population as the known true network.
+#
+# Every value that can change a conclusion lives here; the code has no
+# defaults for them. Values were fixed before any results were seen.
+
+[truth]
+# SynthPops population (default location: Seattle metro, USA).
+n_people = 5000
+# One true network per seed. Each is aggregated and rebuilt independently.
+seeds = [1, 2, 3]
+# Layers to keep. LTCF is empty at this size; C (community) is empty by
+# default in SynthPops.
+layers = ["H", "S", "W"]
+
+[groups]
+# Demographic groups the truth is aggregated into: age bands x sex.
+# Band edges in years; the last band is open-ended.
+age_band_edges = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75]
+use_sex = true
+
+[generators]
+# Independent realisations of each generator per true network.
+realisations = 5
+# Which generators to run, in report order.
+names = [
+    "synthpops_resample",   # ceiling: a fresh SynthPops draw with a new seed
+    "er",                   # same edge count, ignores groups
+    "sbm",                  # exact edge counts per group pair
+    "dcsbm_assumed",        # SBM + lognormal degree propensities (ASSUMED spread)
+    "dcsbm_oracle",         # SBM + true degrees as propensities (ORACLE)
+    "households_oracle",    # true household partition + SBM for the rest (ORACLE)
+    "bter_oracle",          # BTER from true degrees and clustering-by-degree (ORACLE)
+    "asnu_flat",            # ASNU, no communities
+    "asnu_comm",            # ASNU, communities, transitivity 0
+    "asnu_comm_t",          # ASNU, communities, transitivity > 0
+    "asnu_cliques",         # ASNU, fully connected communities
+    "asnu_layered",         # ASNU run per layer (H, S, W) and combined
+    "rewired_asnu_comm",    # asnu_comm with clustering removed by mixing-preserving swaps
+]
+
+[generators.dcsbm_assumed]
+# Standard deviation of log-propensity. 0.8 gives a degree CV of roughly
+# 0.9, typical of contact surveys. This is an assumption, not data.
+lognormal_sigma = 0.8
+
+[generators.asnu]
+# reciprocity = 1: contacts are undirected and the input is symmetric.
+reciprocity = 1.0
+# transitivity for asnu_comm_t (asnu_comm and asnu_flat use 0).
+transitivity = 0.3
+# Community count from the README rule: t = 1 + sum(B) / N, C = N / t.
+refine_swaps = 300000
+
+[generators.rewire]
+# Mixing-preserving double-edge swaps attempted, per edge.
+swaps_per_edge = 10
+
+[sir]
+# Discrete-time SIR on the undirected network. Each step every infectious
+# node infects each susceptible neighbour with probability beta, then
+# recovers with probability gamma.
+gamma = 0.2
+# Transmissibility T (probability an edge transmits before recovery), given
+# as multiples of the TRUE network's epidemic threshold T_c = <k>/(<k^2>-<k>).
+# beta is solved from T and gamma.
+T_over_Tc = [1.5, 3.0, 6.0]
+# Number of initially infected nodes, drawn uniformly at random.
+initial_infected = 1
+runs_per_network = 200
+# A run is a major outbreak if its final size exceeds this fraction of N.
+major_outbreak_threshold = 0.02
+max_steps = 2000
+
+[metrics]
+# Sources sampled for mean shortest path length.
+path_length_sources = 200
+
+[generators.asnu_calibrated]
+# Filled in from the calibration run (results/<calibration>/calibrated.toml).
+# Not used by the step 2 run.
+
+[calibration]
+# Step 4 grid + calibration of ASNU to ONE statistic of the truth: the average
+# local clustering coefficient. Everything else (path length, epidemics) is
+# held out and only used for evaluation, on other truth seeds.
+truth_seed = 1
+target = "avg_clustering"
+realisations = 2
+# Mean community size as a multiple of the README rule t = 1 + sum(B)/N.
+size_multipliers = [0.25, 0.5, 1.0, 2.0, 4.0]
+bridge_probability = [0.0, 0.05, 0.1, 0.2, 0.4, 0.8]
+transitivity = [0.0, 0.1, 0.3]
+# Calibrated point: grid point minimising |mean avg_clustering - target|;
+# ties broken by lower bridge_probability, then lower transitivity, then
+# size multiplier closest to 1. Points within `tolerance` of the target form
+# the "consistent set" whose held-out spread is reported.
+tolerance = 0.02
+# SIR runs per grid network (the evaluation run uses [sir].runs_per_network).
+sir_runs_per_network = 100
+
+[scaling]
+# Run time and peak memory against size. One measurement at a time.
+rscript = "Rscript"
+seed = 11
+base_seed = 1
+timeout_seconds = 3600
+# ERGM: edges + nodemix(group) + gwesp(decay, fixed). Coarse groups keep the
+# number of mixing terms (10) estimable at small N; ASNU gets the same groups
+# in the matched series.
+ergm_sizes = [500, 1000, 2000, 5000]
+ergm_age_band_edges = [0, 20, 40, 60]
+ergm_use_sex = false
+ergm_gwesp_decay = 0.5
+ergm_maxit = 60
+# Large series: the base truth's input scaled by these factors
+# (N = 5 000 x factor, up to 1 000 000).
+scale_factors = [1, 4, 20, 60, 200]
+large_methods = ["asnu", "sbm", "bter"]
+# ASNU refinement swaps per node (300 000 / 5 000 in the benchmark runs).
+swaps_per_node = 60
+
+[layers]
+# Layer-by-layer analysis (layers.py). Uses the [calibration] grid, target,
+# tolerance and selection rule, applied to each layer separately.
+truth_seed = 1
+layers = ["H", "S", "W"]
+realisations = 2
+# Weight of the community-size-count term for asnu_census (households). 10.0
+# is the value populate_communities uses as its own default.
+census_count_weight = 10.0
