@@ -75,3 +75,26 @@ max_steps = 2000
 [metrics]
 # Sources sampled for mean shortest path length.
 path_length_sources = 200
+
+[generators.asnu_calibrated]
+# Filled in from the calibration run (results/<calibration>/calibrated.toml).
+# Not used by the step 2 run.
+
+[calibration]
+# Step 4 grid + calibration of ASNU to ONE statistic of the truth: the average
+# local clustering coefficient. Everything else (path length, epidemics) is
+# held out and only used for evaluation, on other truth seeds.
+truth_seed = 1
+target = "avg_clustering"
+realisations = 2
+# Mean community size as a multiple of the README rule t = 1 + sum(B)/N.
+size_multipliers = [0.25, 0.5, 1.0, 2.0, 4.0]
+bridge_probability = [0.0, 0.05, 0.1, 0.2, 0.4, 0.8]
+transitivity = [0.0, 0.1, 0.3]
+# Calibrated point: grid point minimising |mean avg_clustering - target|;
+# ties broken by lower bridge_probability, then lower transitivity, then
+# size multiplier closest to 1. Points within `tolerance` of the target form
+# the "consistent set" whose held-out spread is reported.
+tolerance = 0.02
+# SIR runs per grid network (the evaluation run uses [sir].runs_per_network).
+sir_runs_per_network = 100

@@ -91,8 +91,8 @@ def test_bter_tracks_degree_and_clustering(toy):
 def test_asnu_wrapper_reproduces_mixing(toy, tmp_path, communities):
     sizes, B = aggregate(toy.graph, toy.group, toy.n_groups)
     gen = run_asnu(sizes, B, toy.group_labels, 7, reciprocity=1.0, transitivity=0.0,
-                   communities=communities, fully_connect=False, refine_swaps=20_000,
-                   workdir=tmp_path)
+                   bridge_probability=0.0, communities=communities, size_multiplier=1.0,
+                   fully_connect=False, refine_swaps=20_000, workdir=tmp_path)
     assert gen.info['non_reciprocal_directed_edges'] == 0
     assert np.array_equal(np.bincount(gen.group, minlength=toy.n_groups), sizes)
     assert _same_mixing(gen, B)

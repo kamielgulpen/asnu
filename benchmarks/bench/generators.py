@@ -237,34 +237,58 @@ def _asnu_undirected(G):
     return und, non_recip
 
 
-def run_asnu(sizes, B, labels, seed, *, reciprocity, transitivity,
-             communities, fully_connect, refine_swaps, workdir):
-    """Run ASNU on (sizes, B) and return an undirected Generated graph.
+def asnu_communities(sizes, B, labels, seed, *, size_multiplier, refine_swaps, workdir):
+    """Stage 1: write ASNU's inputs and build a community partition.
 
-    communities=False uses no community file. Otherwise the community count
-    follows the README rule t = 1 + sum(B)/N, C = N/t.
+    The mean community size is `size_multiplier` times the README rule
+    t = 1 + sum(B)/N, so C = N / t. Returns (pops, links, community_file, info).
     """
     workdir = Path(workdir)
     pops, links = write_asnu_inputs(sizes, B, labels, workdir / 'in')
     N = int(sizes.sum())
-    info = {}
-    community_file = None
-    if communities:
-        t = 1.0 + B.sum() / N
-        fraction = 1.0 / t
-        community_file, loss = asnu.create_communities(
-            str(pops), str(links), scale=1.0, fraction_of_communities=fraction,
-            output_path=str(workdir / 'communities.json'), refine_swaps=refine_swaps,
-            verbose=False, seed=seed, base_path=str(workdir / 'cdata'))
-        info.update(mean_community_size_target=t, refine_loss=loss)
+    t = size_multiplier * (1.0 + B.sum() / N)
+    assert t >= 1.0, f"mean community size {t} < 1"
+    community_file, loss = asnu.create_communities(
+        str(pops), str(links), scale=1.0, fraction_of_communities=1.0 / t,
+        output_path=str(workdir / 'communities.json'), refine_swaps=refine_swaps,
+        verbose=False, seed=seed, base_path=str(workdir / 'cdata'))
+    return pops, links, community_file, {'mean_community_size_target': t, 'refine_loss': loss}
+
+
+def asnu_edges(pops, links, labels, seed, *, reciprocity, transitivity, bridge_probability,
+               community_file, fully_connect, workdir):
+    """Stage 2: place edges with ASNU, optionally on an existing partition."""
     G = asnu.generate(
         str(pops), str(links), scale=1.0, reciprocity=reciprocity,
         transitivity=transitivity, community_file=community_file,
+        bridge_probability=bridge_probability,
         fully_connect_communities=fully_connect, verbose=False, seed=seed,
-        base_path=str(workdir / 'out'))
+        base_path=str(Path(workdir) / 'out'))
     graph, non_recip = _asnu_undirected(G)
-    info['non_reciprocal_directed_edges'] = non_recip
-    return Generated(graph, _asnu_group_array(G, labels), info)
+    return Generated(graph, _asnu_group_array(G, labels),
+                     {'non_reciprocal_directed_edges': non_recip})
+
+
+def run_asnu(sizes, B, labels, seed, *, reciprocity, transitivity, bridge_probability,
+             communities, size_multiplier, fully_connect, refine_swaps, workdir):
+    """Run both ASNU stages on (sizes, B) and return an undirected Generated graph.
+
+    communities=False uses no community file (size_multiplier is then unused).
+    """
+    workdir = Path(workdir)
+    info = {}
+    if communities:
+        pops, links, community_file, info = asnu_communities(
+            sizes, B, labels, seed, size_multiplier=size_multiplier,
+            refine_swaps=refine_swaps, workdir=workdir)
+    else:
+        pops, links = write_asnu_inputs(sizes, B, labels, workdir / 'in')
+        community_file = None
+    gen = asnu_edges(pops, links, labels, seed, reciprocity=reciprocity,
+                     transitivity=transitivity, bridge_probability=bridge_probability,
+                     community_file=community_file, fully_connect=fully_connect,
+                     workdir=workdir)
+    return Generated(gen.graph, gen.group, {**info, **gen.info})
 
 
 def asnu_layered(truth, seed, *, reciprocity, refine_swaps, workdir):
@@ -275,7 +299,8 @@ def asnu_layered(truth, seed, *, reciprocity, refine_swaps, workdir):
     for i, (L, layer) in enumerate(sorted(truth.layers.items())):
         sizes, B = aggregate(layer, truth.group, truth.n_groups)
         gen = run_asnu(sizes, B, truth.group_labels, seed + 7919 * (i + 1),
-                       reciprocity=reciprocity, transitivity=0.0, communities=True,
+                       reciprocity=reciprocity, transitivity=0.0, bridge_probability=0.0,
+                       communities=True, size_multiplier=1.0,
                        fully_connect=False, refine_swaps=refine_swaps,
                        workdir=Path(workdir) / L)
         if union is None:
@@ -376,11 +401,19 @@ def generate(name, truth, cfg, seed, workdir_root):
         }[name]
         gen = run_asnu(sizes, B, truth.group_labels, asnu_seed,
                        reciprocity=acfg['reciprocity'], refine_swaps=acfg['refine_swaps'],
+                       bridge_probability=0.0, size_multiplier=1.0,
                        workdir=workdir, **variant)
         if name == 'rewired_asnu_comm':
             rew = rewire_preserving_mixing(gen, cfg['generators']['rewire']['swaps_per_edge'], rng)
             return Generated(rew.graph, rew.group, {**gen.info, **rew.info})
         return gen
+    if name == 'asnu_calibrated':
+        c = cfg['generators']['asnu_calibrated']
+        return run_asnu(sizes, B, truth.group_labels, asnu_seed,
+                        reciprocity=acfg['reciprocity'], transitivity=c['transitivity'],
+                        bridge_probability=c['bridge_probability'], communities=True,
+                        size_multiplier=c['size_multiplier'], fully_connect=False,
+                        refine_swaps=acfg['refine_swaps'], workdir=workdir)
     if name == 'asnu_layered':
         return asnu_layered(truth, asnu_seed, reciprocity=acfg['reciprocity'],
                             refine_swaps=acfg['refine_swaps'], workdir=workdir)
