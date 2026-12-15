@@ -80,3 +80,26 @@ def test_simulate_is_reproducible():
     a = simulate(g, grp, 1, 0.2, 0.3, 1, 20, 10_000, seed=11)
     b = simulate(g, grp, 1, 0.2, 0.3, 1, 20, 10_000, seed=11)
     np.testing.assert_array_equal(a['final_size'], b['final_size'])
+
+
+def test_weighted_equals_unweighted_for_uniform_beta():
+    """Same seed, every edge at the same beta: identical runs."""
+    from bench.sir import simulate_weighted
+    g = nx.fast_gnp_random_graph(3000, 0.003, seed=2)
+    grp = np.zeros(3000, dtype=np.int64)
+    a = simulate(g, grp, 1, 0.2, 0.3, 1, 30, 10_000, seed=21)
+    e = np.array(g.edges())
+    b = simulate_weighted(3000, e, np.full(len(e), 0.2), grp, 1, 0.3, 1, 30, 10_000, seed=21)
+    for k in ('final_size', 'peak_prev', 'peak_time'):
+        np.testing.assert_array_equal(a[k], b[k])
+
+
+def test_multiplex_edge_betas_combine_independently():
+    from bench.sir import multiplex_edge_betas
+    A = nx.Graph([(0, 1), (1, 2)])
+    B = nx.Graph([(1, 0), (2, 3)])
+    edges, beta = multiplex_edge_betas({'A': A, 'B': B}, {'A': 0.5, 'B': 0.2})
+    got = {tuple(e): b for e, b in zip(edges.tolist(), beta)}
+    assert got[(0, 1)] == pytest.approx(1 - 0.5 * 0.8)
+    assert got[(1, 2)] == pytest.approx(0.5)
+    assert got[(2, 3)] == pytest.approx(0.2)

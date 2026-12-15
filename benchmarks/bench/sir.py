@@ -161,3 +161,111 @@ def meanfield_attack_rates(sizes, B, T, tol=1e-12, max_iter=100_000):
             return z_new
         z = z_new
     raise RuntimeError("mean-field final size did not converge")
+
+
+# --------------------------------------------------------------------------
+# per-edge transmission probability (multiplex with layer-specific beta)
+# --------------------------------------------------------------------------
+
+def to_csr_weighted(N, edges, beta):
+    """CSR adjacency with a per-edge transmission probability.
+
+    edges: (M, 2) undirected edges, each listed once; beta: (M,) in (0, 1].
+    """
+    edges = np.asarray(edges, dtype=np.int64).reshape(-1, 2)
+    beta = np.asarray(beta, dtype=np.float64)
+    assert beta.shape == (len(edges),) and (beta > 0).all() and (beta <= 1).all()
+    src = np.concatenate([edges[:, 0], edges[:, 1]])
+    dst = np.concatenate([edges[:, 1], edges[:, 0]])
+    w = np.concatenate([beta, beta])
+    order = np.argsort(src, kind='stable')
+    indptr = np.zeros(N + 1, dtype=np.int64)
+    indptr[1:] = np.cumsum(np.bincount(src, minlength=N))
+    return indptr, dst[order].astype(np.int64), w[order]
+
+
+def multiplex_edge_betas(layers, beta_by_layer):
+    """Union edges with beta = 1 - prod_L (1 - beta_L) over the layers that
+    contain the edge (independent chances of transmission per setting)."""
+    keep = {}
+    for L, g in layers.items():
+        b = beta_by_layer[L]
+        for u, v in g.edges():
+            key = (u, v) if u < v else (v, u)
+            keep[key] = 1.0 - (1.0 - keep.get(key, 0.0)) * (1.0 - b)
+    edges = np.array(list(keep.keys()), dtype=np.int64).reshape(-1, 2)
+    return edges, np.array(list(keep.values()))
+
+
+@njit(cache=True)
+def _sir_once_weighted(indptr, indices, weights, seeds, gamma, max_steps, prevalence):
+    # identical to _sir_once except that edge p transmits with weights[p]
+    N = indptr.shape[0] - 1
+    state = np.zeros(N, dtype=np.int8)
+    infectious = np.empty(N, dtype=np.int64)
+    n_inf = 0
+    for s in seeds:
+        if state[s] == 0:
+            state[s] = 1
+            infectious[n_inf] = s
+            n_inf += 1
+    new = np.empty(N, dtype=np.int64)
+    step = 0
+    prevalence[0] = n_inf
+    while n_inf > 0:
+        if step >= max_steps:
+            return state, -1
+        n_new = 0
+        for i in range(n_inf):
+            u = infectious[i]
+            for p in range(indptr[u], indptr[u + 1]):
+                v = indices[p]
+                if state[v] == 0 and np.random.random() < weights[p]:
+                    state[v] = 3
+                    new[n_new] = v
+                    n_new += 1
+        kept = 0
+        for i in range(n_inf):
+            u = infectious[i]
+            if np.random.random() < gamma:
+                state[u] = 2
+            else:
+                infectious[kept] = u
+                kept += 1
+        for i in range(n_new):
+            v = new[i]
+            state[v] = 1
+            infectious[kept] = v
+            kept += 1
+        n_inf = kept
+        step += 1
+        prevalence[step] = n_inf
+    return state, step
+
+
+def simulate_weighted(N, edges, edge_beta, group, n_groups, gamma, initial_infected, runs,
+                      max_steps, seed):
+    """As `simulate`, but with a transmission probability per edge."""
+    indptr, indices, weights = to_csr_weighted(N, edges, edge_beta)
+    assert group.shape == (N,)
+    rng = np.random.default_rng(seed)
+    _seed_numba(int(rng.integers(2 ** 31 - 1)))
+    sizes = np.bincount(group, minlength=n_groups)
+    out = {k: np.empty(runs) for k in ('final_size', 'peak_prev', 'peak_time', 'duration')}
+    out['attack_by_group'] = np.empty((runs, n_groups))
+    prevalence = np.zeros(max_steps + 1, dtype=np.int64)
+    for r in range(runs):
+        seeds = rng.choice(N, size=initial_infected, replace=False).astype(np.int64)
+        prevalence[:] = 0
+        state, steps = _sir_once_weighted(indptr, indices, weights, seeds, gamma, max_steps,
+                                          prevalence)
+        if steps < 0:
+            raise RuntimeError(f"epidemic still running after max_steps={max_steps}")
+        ever = state == 2
+        out['final_size'][r] = ever.mean()
+        out['peak_prev'][r] = prevalence[:steps + 1].max() / N
+        out['peak_time'][r] = int(np.argmax(prevalence[:steps + 1]))
+        out['duration'][r] = steps
+        with np.errstate(invalid='ignore', divide='ignore'):
+            out['attack_by_group'][r] = np.bincount(group[ever], minlength=n_groups) / sizes
+    return out

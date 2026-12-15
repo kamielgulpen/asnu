@@ -244,21 +244,32 @@ def _asnu_undirected(G):
     return und, non_recip
 
 
-def asnu_communities(sizes, B, labels, seed, *, size_multiplier, refine_swaps, workdir):
+def asnu_communities(sizes, B, labels, seed, *, size_multiplier, refine_swaps, workdir,
+                     n_communities=None, size_counts=None, count_weight=None):
     """Stage 1: write ASNU's inputs and build a community partition.
 
     The mean community size is `size_multiplier` times the README rule
-    t = 1 + sum(B)/N, so C = N / t. Returns (pops, links, community_file, info).
+    t = 1 + sum(B)/N, so C = N / t, unless `n_communities` is given (then
+    size_multiplier must be None). `size_counts` ({size: number of
+    communities}) and `count_weight` are passed to create_communities to
+    target a community-size distribution. Returns
+    (pops, links, community_file, info).
     """
     workdir = Path(workdir)
     pops, links = write_asnu_inputs(sizes, B, labels, workdir / 'in')
     N = int(sizes.sum())
-    t = size_multiplier * (1.0 + B.sum() / N)
+    if n_communities is None:
+        t = size_multiplier * (1.0 + B.sum() / N)
+    else:
+        assert size_multiplier is None
+        t = N / n_communities
     assert t >= 1.0, f"mean community size {t} < 1"
+    assert (size_counts is None) == (count_weight is None)
     community_file, loss = asnu.create_communities(
         str(pops), str(links), scale=1.0, fraction_of_communities=1.0 / t,
         output_path=str(workdir / 'communities.json'), refine_swaps=refine_swaps,
-        verbose=False, seed=seed, base_path=str(workdir / 'cdata'))
+        verbose=False, seed=seed, base_path=str(workdir / 'cdata'),
+        size_counts=size_counts, count_weight=count_weight)
     return pops, links, community_file, {'mean_community_size_target': t, 'refine_loss': loss}
 
 

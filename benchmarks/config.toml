@@ -77,8 +77,11 @@ max_steps = 2000
 path_length_sources = 200
 
 [generators.asnu_calibrated]
-# Filled in from the calibration run (results/<calibration>/calibrated.toml).
-# Not used by the step 2 run.
+# From results/2026-12-15_calibration/calibrated.toml (union calibrated to
+# average clustering on truth seed 1). Not used by the step 2 run.
+size_multiplier = 0.25
+bridge_probability = 0.8
+transitivity = 0.3
 
 [calibration]
 # Step 4 grid + calibration of ASNU to ONE statistic of the truth: the average
@@ -119,3 +122,26 @@ scale_factors = [1, 4, 20, 60, 200]
 large_methods = ["asnu", "sbm", "bter"]
 # ASNU refinement swaps per node (300 000 / 5 000 in the benchmark runs).
 swaps_per_node = 60
+
+[layers]
+# Layer-by-layer analysis (layers.py). Uses the [calibration] grid, target,
+# tolerance and selection rule, applied to each layer separately.
+truth_seed = 1
+layers = ["H", "S", "W"]
+realisations = 2
+# Weight of the community-size-count term for asnu_census (households). 10.0
+# is the value populate_communities uses as its own default.
+census_count_weight = 10.0
+
+[multiplex]
+# Held-out evaluation (multiplex_eval.py) on truths not used for calibration.
+truth_seeds = [2, 3]
+realisations = 5
+shuffles = 20
+layered = ["asnu_layered_readme", "asnu_layered_calibrated", "asnu_layered_census",
+           "sbm_layered", "dcsbm_layered_oracle", "bter_layered_oracle"]
+union = ["asnu_calibrated", "sbm", "bter_oracle"]
+# Layer-specific epidemics: household transmissibility = ratio x the other
+# layers' (ASSUMPTION; a sensitivity check, not an estimate), capped at max_T.
+household_T_ratio = 2.0
+max_T = 0.95
