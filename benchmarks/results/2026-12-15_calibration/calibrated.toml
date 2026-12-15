@@ -1,0 +1,6 @@
+# Calibrated on truth seed 1: avg_clustering target 0.3072, achieved 0.3053 (mean of 2 realisations).
+# 2 grid points lie within tolerance 0.02.
+[generators.asnu_calibrated]
+size_multiplier = 0.25
+bridge_probability = 0.8
+transitivity = 0.3

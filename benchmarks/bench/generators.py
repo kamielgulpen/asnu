@@ -181,7 +181,14 @@ def bter_oracle(group, true_graph, rng):
     for d in np.unique(deg):
         nodes = np.flatnonzero(deg == d)
         c_by_deg[int(d)] = float(np.mean([clust[i] for i in nodes]))
+    graph, n_blocks = bter_from_stats(deg, c_by_deg, rng)
+    return Generated(graph, group, {'bter_blocks': n_blocks})
 
+
+def bter_from_stats(deg, c_by_deg, rng):
+    """BTER from a degree sequence and mean clustering by degree (see
+    bter_oracle). Returns (graph, number of affinity blocks)."""
+    N = len(deg)
     graph = _empty_graph(N)
     excess = deg.astype(float).copy()
     order = np.flatnonzero(deg >= 2)
@@ -210,7 +217,7 @@ def bter_oracle(group, true_graph, rng):
         for a, b in zip(u.tolist(), v.tolist()):
             if a != b:
                 graph.add_edge(a, b)
-    return Generated(graph, group, {'bter_blocks': n_blocks})
+    return graph, n_blocks
 
 
 # --------------------------------------------------------------------------

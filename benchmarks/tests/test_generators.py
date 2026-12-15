@@ -26,7 +26,7 @@ def toy():
         H.add_edges_from([(a, b), (a, c), (b, c)])
     W = nx.gnm_random_graph(N, 1500, seed=1)
     g = nx.compose(H, W)
-    return Truth(g, group, labels, {'H': H, 'W': W}, hh)
+    return Truth(g, group, labels, {'H': H, 'W': W}, hh, ages, sexes)
 
 
 def test_aggregate_conventions(toy):

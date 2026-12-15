@@ -98,3 +98,24 @@ transitivity = [0.0, 0.1, 0.3]
 tolerance = 0.02
 # SIR runs per grid network (the evaluation run uses [sir].runs_per_network).
 sir_runs_per_network = 100
+
+[scaling]
+# Run time and peak memory against size. One measurement at a time.
+rscript = "Rscript"
+seed = 11
+base_seed = 1
+timeout_seconds = 3600
+# ERGM: edges + nodemix(group) + gwesp(decay, fixed). Coarse groups keep the
+# number of mixing terms (10) estimable at small N; ASNU gets the same groups
+# in the matched series.
+ergm_sizes = [500, 1000, 2000, 5000]
+ergm_age_band_edges = [0, 20, 40, 60]
+ergm_use_sex = false
+ergm_gwesp_decay = 0.5
+ergm_maxit = 60
+# Large series: the base truth's input scaled by these factors
+# (N = 5 000 x factor, up to 1 000 000).
+scale_factors = [1, 4, 20, 60, 200]
+large_methods = ["asnu", "sbm", "bter"]
+# ASNU refinement swaps per node (300 000 / 5 000 in the benchmark runs).
+swaps_per_node = 60

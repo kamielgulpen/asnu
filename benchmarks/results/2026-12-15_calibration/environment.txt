@@ -1,0 +1,10 @@
+python 3.13.18
+platform Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39
+asnu 0.1.0
+synthpops 1.10.5
+numpy 2.5.5
+numba 0.68.1
+networkx 3.7
+scipy 1.18.1
+pandas 3.1.2
+git d11cbe7f7a399301c5adbf676d25a3cca8491edb (dirty)

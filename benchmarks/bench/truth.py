@@ -24,6 +24,8 @@ class Truth:
     group_labels: pd.DataFrame      # one row per group: age_band, sex
     layers: dict                    # layer name -> nx.Graph on the same nodes
     households: np.ndarray          # (N,) household id per node
+    ages: np.ndarray                # (N,) age in years
+    sexes: np.ndarray               # (N,) 0/1 as coded by SynthPops
 
     @property
     def n_groups(self):
@@ -61,7 +63,7 @@ def build_synthpops_truth(n_people, seed, layers, age_band_edges, use_sex):
     assert (hh >= 0).all()
 
     group, labels = assign_groups(ages, sexes, age_band_edges, use_sex)
-    return Truth(union, group, labels, layer_graphs, hh)
+    return Truth(union, group, labels, layer_graphs, hh, ages, sexes)
 
 
 def assign_groups(ages, sexes, age_band_edges, use_sex):
